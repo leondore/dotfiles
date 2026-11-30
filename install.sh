@@ -15,9 +15,9 @@ PHP_VERSION="${PHP_VERSION:-8.5}"            # php.new / herd-lite build (falls 
 NPM_GLOBAL="$HOME/.local/share/npm-global"   # npm globals live outside fnm's per-version dirs
 BACKUP_DIR="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
 
-# Claude profile: "personal" links claude/ as-is; "work" keeps settings.json and CLAUDE.md
-# out of the repo (see the linking step). It also picks the default TOOLS below.
-# Remembered per machine so a plain re-run never swaps a work VM back to personal.
+# Claude profile: "personal" links claude/ and agents/AGENTS.md; "work" keeps settings.json
+# and user-level agent instructions out of the repo (see the linking step). It also picks the
+# default TOOLS below. Remembered per machine so a plain re-run never swaps a work VM back to personal.
 PROFILE_FILE="$HOME/.config/dotfiles/profile"
 SAVED_PROFILE="$(cat "$PROFILE_FILE" 2>/dev/null || true)"
 CLAUDE_PROFILE="${CLAUDE_PROFILE:-${SAVED_PROFILE:-personal}}"
@@ -430,6 +430,14 @@ backup() {
   mv "$1" "$BACKUP_DIR/${1#"$HOME"/}"
   echo "    backed up ~/${1#"$HOME"/}"
 }
+link_file() {
+  local src="$1" dst="$2"
+  mkdir -p "$(dirname "$dst")"
+  if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then return; fi
+  if [ -e "$dst" ] || [ -L "$dst" ]; then backup "$dst"; fi
+  ln -s "$src" "$dst"
+  echo "    linked ~/${dst#"$HOME"/}"
+}
 link_tree() {
   local src_root="$1" dst_root="$2" src rel dst
   local skip=" ${*:3} "
@@ -467,11 +475,20 @@ if ! want executor; then
 else
   link_tree "$DOTFILES/home" "$HOME"
 fi
+AGENT_INSTRUCTION_TARGETS=(
+  "$HOME/.claude/CLAUDE.md"
+  "$HOME/.config/opencode/AGENTS.md"
+  "$HOME/.grok/AGENTS.md"
+  "$HOME/.gemini/config/AGENTS.md"
+)
 if [ "$CLAUDE_PROFILE" = work ]; then
   # Work settings are edited on the VM and never tracked: auto mode and other tools write
   # org details (internal hosts, secret names) into them, and this repo is public. They're
-  # seeded once from claude-work/settings.json. Work CLAUDE.md files are per repo.
-  link_tree "$DOTFILES/claude" "$HOME/.claude" settings.json CLAUDE.md
+  # seeded once from claude-work/settings.json. Work agent instructions are per repo.
+  link_tree "$DOTFILES/claude" "$HOME/.claude" settings.json
+  for dst in "${AGENT_INSTRUCTION_TARGETS[@]}"; do
+    if [ "$(readlink "$dst" 2>/dev/null)" = "$DOTFILES/agents/AGENTS.md" ]; then backup "$dst"; fi
+  done
   if [ -f "$HOME/.claude/settings.json" ] && [ ! -L "$HOME/.claude/settings.json" ]; then
     echo "    kept local ~/.claude/settings.json"
   else
@@ -481,6 +498,9 @@ if [ "$CLAUDE_PROFILE" = work ]; then
   fi
 else
   link_tree "$DOTFILES/claude" "$HOME/.claude"
+  for dst in "${AGENT_INSTRUCTION_TARGETS[@]}"; do
+    link_file "$DOTFILES/agents/AGENTS.md" "$dst"
+  done
 fi
 # Own skills: agents/skills/<name>/ goes to ~/.agents/skills (Codex, opencode),
 # ~/.claude/skills (Claude Code, Grok Build) and ~/.gemini/config/skills (Antigravity).
@@ -495,7 +515,7 @@ git -C "$DOTFILES" config core.hooksPath githooks
 
 # T3 Code runs Antigravity ACP with an isolated GEMINI_HOME
 # (~/.t3/userdata/providers/antigravity/<sha256(instanceId)>) and does not symlink
-# config/skills or config/mcp_config.json, so mirror them from ~/.gemini/config/.
+# config/skills, config/AGENTS.md or config/mcp_config.json, so mirror them from ~/.gemini/config/.
 link_t3_antigravity_config() {
   local name="$1" label="${2:-$1}"
   local src="$HOME/.gemini/config/$name"
@@ -527,6 +547,9 @@ link_t3_antigravity_config() {
     echo "    linked ~/${dst#"$HOME"/} -> ~/.gemini/config/$name"
   done
 }
+if [ "$CLAUDE_PROFILE" != work ] && [ -e "$HOME/.gemini/config/AGENTS.md" ]; then
+  try link_t3_antigravity_config AGENTS.md "Antigravity instructions"
+fi
 
 # Third-party global skills from packages/skills.txt:
 # - Lines with `prefix:<pfx>` are cloned, prefixed, cross-reference-rewritten, and linked

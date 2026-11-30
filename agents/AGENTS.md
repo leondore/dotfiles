@@ -30,3 +30,7 @@
 
 ## Rust
 - No strong opinions yet — recommend what you think fits best and explain why.
+
+## External Services & Docs
+- External services and connected accounts (Google Drive, Gmail, Notion, Vercel, Cloudflare, etc.) are accessed through the `executor` MCP server (or `executor` CLI). When a task involves any third-party service, check `executor` (`search`) before assuming you don't have access.
+- For up-to-date docs on fast-moving or unfamiliar libraries/APIs (when local types in `node_modules` aren't enough), prefer Context7 via `executor` over web-scraping docs.

@@ -11,7 +11,7 @@ My Linux dev environment, reproducible in one command. Built for exe.dev VMs
 | Git | delta as the diff pager, with Dracula syntax highlighting, line numbers, and `n` / `N` navigation between diff sections; also used for `git add -p`; `zdiff3` merge conflict style |
 | Node | fnm, latest LTS as default, auto-switch on `.nvmrc`/`.node-version`; pnpm, TypeScript, TS/Vue language servers; vercel, wrangler (Cloudflare) and codex on personal VMs, yarn on work VMs |
 | Other runtimes | bun, Go (+ gopls, staticcheck, goose), Rust via rustup (+ rust-analyzer, clippy, rustfmt), PHP + Composer + Laravel installer via [php.new](https://php.new) (+ intelephense) |
-| AI tools | Agent skills for Claude Code, Codex, opencode and Antigravity (`sync-skill-packs`, [skills CLI](https://github.com/vercel-labs/skills), `pick-skills`; see below); Claude Code (with my CLAUDE.md and settings; plugins: typescript/gopls/rust-analyzer/php LSPs; ccstatusline with my config), opencode, Antigravity CLI (`agy`) |
+| AI tools | Agent skills for Claude Code, Codex, opencode and Antigravity (`sync-skill-packs`, [skills CLI](https://github.com/vercel-labs/skills), `pick-skills`; see below); shared global agent instructions (`agents/AGENTS.md` linked into Claude Code, opencode, Grok Build and Antigravity); Claude Code (with my settings; plugins: typescript/gopls/rust-analyzer/php LSPs; ccstatusline with my config), opencode, Antigravity CLI (`agy`) |
 | Browsers | agent-browser (+ Chrome for Testing; install its skill per project with `pick-skills`), chrome-devtools MCP for Claude Code (its own Chrome: headed through WSLg on WSL, headless on VMs), Playwright system deps (browsers stay per-project) |
 | Extras | turso, bat, lsd, [herdr](https://herdr.dev) (agent-aware multiplexer), herdr-core (`hc`, for the herdr phone app; see below), [T3 Code](https://t3.codes) (as a background service; see below), [Executor](https://executor.sh) (unified MCP gateway on personal VMs; see below) |
 | Network | joins my tailnet via exe.dev's Tailscale integration, when it's attached to the VM, with Tailscale SSH on (see below) |
@@ -165,8 +165,9 @@ Distro-specific settings go in `~/.zshenv.local`.
 install.sh              installs tools, then symlinks the two trees below
 bootstrap.sh            exe.dev setup script (clone + install.sh)
 home/                   mirrored into $HOME          (~/.zshrc, ~/.config/starship.toml, ...)
-claude/                 mirrored into ~/.claude       (settings.json, CLAUDE.md)
+claude/                 mirrored into ~/.claude       (settings.json)
 claude-work/            seed for ~/.claude/settings.json on work VMs (copied, not linked)
+agents/AGENTS.md        global agent instructions (personal profile), linked into Claude Code, opencode, Grok Build and Antigravity
 agents/skills/          my own skills, mirrored into ~/.agents/skills, ~/.claude/skills and ~/.gemini/config/skills
 githooks/               pre-commit guard for this repo (set as core.hooksPath by install.sh)
 packages/node-globals.txt   npm globals
@@ -213,12 +214,12 @@ wrangler, codex, or the Cloudflare and Vercel skill sets.
 
 **Claude.**
 
-- **personal**: everything in `claude/` is linked, as described above.
-- **work**: `claude/` is linked **except** `settings.json` and `CLAUDE.md`.
+- **personal**: everything in `claude/` and `agents/AGENTS.md` is linked, as described above.
+- **work**: `claude/` is linked **except** `settings.json`, and `agents/AGENTS.md` is not linked.
   `~/.claude/settings.json` is a real file, seeded once from `claude-work/settings.json`
   (TypeScript, Go and PHP LSP plugins), then edited on the VM and never committed. Work
   settings collect org details (auto mode writes internal hosts, secret names and branches
-  into them), and this repo is public. There's no user-level `CLAUDE.md`, since work repos
+  into them), and this repo is public. There's no user-level `AGENTS.md`/`CLAUDE.md`, since work repos
   carry their own. Connectors (Atlassian, Slack, ...) come with the work account login,
   and internal MCPs from each repo's `.mcp.json`. Executor is never installed or wired
   into any agent.
