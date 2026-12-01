@@ -19,6 +19,6 @@
 	syntax-theme = Dracula
 	dark = true
 	line-numbers = true
-# Machine-specific overrides (not tracked), e.g. a work email on work VMs
+# Machine-specific overrides (not tracked), e.g. a work email or GitHub credential helper
 [include]
 	path = ~/.gitconfig.local

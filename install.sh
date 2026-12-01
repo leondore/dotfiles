@@ -1,23 +1,57 @@
 #!/usr/bin/env bash
-# Leon's dev environment: idempotent setup for Ubuntu (exe.dev VMs, WSL).
+# Leon's dev environment: idempotent setup for Ubuntu (containers, VMs, WSL, desktops).
 # Safe to re-run: anything already installed is skipped, dotfiles are re-linked.
 #
-#   bash install.sh                        # the profile's default tools (personal: all of them)
+#   bash install.sh                        # the profile's default tools
+#   bash install.sh --link-only            # re-link dotfiles & local config only (offline)
 #   CLAUDE_PROFILE=work bash install.sh    # work profile, with its smaller tool set
-#   TOOLS="go php bat" bash install.sh     # pick the optional tools yourself ("" for none)
+#   TOOLS="go php docker" bash install.sh  # pick the optional tools yourself ("" for none)
 #   NODE_VERSION=24 bash install.sh        # pin a Node major instead of latest LTS
-#   TAILSCALE=1 bash install.sh            # require joining the tailnet (0 = never)
+#   TAILSCALE_AUTHKEY=... bash install.sh  # join Tailscale unattended (optional TAILSCALE_TAGS)
 set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: install.sh [--link-only] [-h|--help]
+
+Options:
+  --link-only   Only link dotfiles, T3 Antigravity config, git hook, and ~/.gitconfig.local
+                (fast, offline; skips package/tool installs and skill syncs)
+  -h, --help    Show this help
+
+Environment variables:
+  CLAUDE_PROFILE      personal (default) or work; remembered in ~/.config/dotfiles/profile
+  TOOLS               space-separated optional tools ("" for none); remembered per machine
+  NODE_VERSION        Node version for fnm (default: lts)
+  PHP_VERSION         PHP version for herd-lite (default: 8.5)
+  TAILSCALE_AUTHKEY   optional Tailscale auth key for unattended join
+  TAILSCALE_TAGS      optional comma-separated tags (e.g. tag:dev) when joining with auth key
+  TAILSCALE_HOSTNAME  optional tailnet hostname override (default: $(hostname))
+  FORCE_TAILSCALE=1   install/join Tailscale even on WSL
+EOF
+}
+
+LINK_ONLY=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --link-only) LINK_ONLY=1 ;;
+    -h|--help)   usage; exit 0 ;;
+    *) echo "Unknown option '$1' (use --help)" >&2; exit 1 ;;
+  esac
+  shift
+done
 
 DOTFILES="${DOTFILES:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 NODE_VERSION="${NODE_VERSION:-lts}"          # "lts" or any fnm version spec (24, 22.23.3, ...)
 PHP_VERSION="${PHP_VERSION:-8.5}"            # php.new / herd-lite build (falls back to 8.4 if unavailable)
 NPM_GLOBAL="$HOME/.local/share/npm-global"   # npm globals live outside fnm's per-version dirs
 BACKUP_DIR="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
+IS_WSL=0
+grep -qi microsoft /proc/version 2>/dev/null && IS_WSL=1
 
 # Claude profile: "personal" links claude/ and agents/AGENTS.md; "work" keeps settings.json
 # and user-level agent instructions out of the repo (see the linking step). It also picks the
-# default TOOLS below. Remembered per machine so a plain re-run never swaps a work VM back to personal.
+# default TOOLS below. Remembered per machine so a plain re-run never swaps a work env back to personal.
 PROFILE_FILE="$HOME/.config/dotfiles/profile"
 SAVED_PROFILE="$(cat "$PROFILE_FILE" 2>/dev/null || true)"
 CLAUDE_PROFILE="${CLAUDE_PROFILE:-${SAVED_PROFILE:-personal}}"
@@ -26,25 +60,33 @@ case "$CLAUDE_PROFILE" in
   *) echo "CLAUDE_PROFILE must be 'personal' or 'work', got '$CLAUDE_PROFILE'" >&2; exit 1 ;;
 esac
 
-# Optional tools: runtimes, opencode, tmux and the extras. Everything else (shell setup,
-# Node, Claude Code, agy, browsers, dotfiles) is always installed. The default comes
-# from the profile; an explicit TOOLS (even "") wins, and is remembered per machine like
-# the profile. A saved list is dropped when the profile changes.
-TOOLS_ALL="bun go php rust opencode tmux bat lsd herdr hc turso t3 executor"
-TOOLS_WORK="go php bat lsd herdr hc"
-TOOLS_FILE="$HOME/.config/dotfiles/tools"
+if [ -n "${TAILSCALE+x}" ]; then
+  echo "TAILSCALE was replaced by 'tailscale' in TOOLS (and TAILSCALE_AUTHKEY for unattended join)." >&2
+  exit 1
+fi
 if [ -n "${EXTRAS+x}" ]; then
   echo "EXTRAS was renamed to TOOLS, which also covers runtimes (see Profiles in the README)." >&2
   exit 1
 fi
+
+# Optional tools: runtimes, services and extras. Everything else (shell setup, gh, neovim,
+# Node, Claude Code, agy, browsers, dotfiles) is always installed. The default comes from
+# the profile; an explicit TOOLS (even "") wins, and is remembered per machine like the
+# profile. A saved list is dropped when the profile changes.
+# Opt-in tools (not in default profiles, add to TOOLS when needed): docker, uv, ssh.
+TOOLS_KNOWN="go php rust uv docker opencode bat lsd herdr hc t3 executor tailscale ssh"
+TOOLS_PERSONAL="go php rust opencode bat lsd herdr hc t3 executor tailscale"
+TOOLS_WORK="go php bat lsd herdr hc tailscale"
+TOOLS_FILE="$HOME/.config/dotfiles/tools"
+
 if [ -z "${TOOLS+x}" ]; then
   if [ "$CLAUDE_PROFILE" = "$SAVED_PROFILE" ] && [ -f "$TOOLS_FILE" ]; then TOOLS="$(cat "$TOOLS_FILE")"
   elif [ "$CLAUDE_PROFILE" = work ]; then TOOLS="$TOOLS_WORK"
-  else TOOLS="$TOOLS_ALL"; fi
+  else TOOLS="$TOOLS_PERSONAL"; fi
 fi
 read -ra tool_list <<< "$TOOLS"
 for t in ${tool_list[@]+"${tool_list[@]}"}; do
-  [[ " $TOOLS_ALL " == *" $t "* ]] || { echo "Unknown tool '$t' in TOOLS (known: $TOOLS_ALL)" >&2; exit 1; }
+  [[ " $TOOLS_KNOWN " == *" $t "* ]] || { echo "Unknown tool '$t' in TOOLS (known: $TOOLS_KNOWN)" >&2; exit 1; }
 done
 TOOLS="${tool_list[*]+"${tool_list[*]}"}"
 if [ "$CLAUDE_PROFILE" = work ] && [[ " $TOOLS " == *" executor "* ]]; then
@@ -52,18 +94,11 @@ if [ "$CLAUDE_PROFILE" = work ] && [[ " $TOOLS " == *" executor "* ]]; then
   exit 1
 fi
 
-# Tailscale: "auto" joins the tailnet when exe.dev's tailscale-wif integration is attached
-# to this VM (it is for the `personal` tag), "1" requires it, "0" never joins.
-TAILSCALE="${TAILSCALE:-auto}"
-case "$TAILSCALE" in
-  auto|0|1) ;;
-  *) echo "TAILSCALE must be 'auto', '1' or '0', got '$TAILSCALE'" >&2; exit 1 ;;
-esac
-
 log()  { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
 skip() { printf '    \033[2m%s already installed, skipping\033[0m\n' "$1"; }
 has()  { command -v "$1" >/dev/null 2>&1; }
 want() { [[ " $TOOLS " == *" $1 "* ]]; }
+ts_joined() { has tailscale && tailscale status --json 2>/dev/null | jq -e '.BackendState == "Running"' >/dev/null; }
 
 # Lines of a packages/*.txt list that apply here, minus comments and blank lines. A line
 # tagged only:<profile> or only:<tool> (e.g. only:work, only:php) is kept only for that
@@ -98,18 +133,8 @@ if [ "$(id -u)" -eq 0 ]; then
   exit 1
 fi
 
-# This sets up exe.dev VMs. WSL distros are kept to a hand-picked subset (see "WSL" in
-# the README), and a run there would install the profile's whole tool set and relink
-# every dotfile, so it only runs on WSL when explicitly asked to.
-if grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-}" != 1 ]; then
-  echo "WSL detected. This would set up the '$CLAUDE_PROFILE' profile: the always-installed tools in the README," >&2
-  echo "plus TOOLS=\"$TOOLS\", and link every dotfile." >&2
-  echo "Re-run with ALLOW_WSL=1 if that's what you want on this distro." >&2
-  exit 1
-fi
-
 mkdir -p "$HOME/.local/bin" "$HOME/.zsh/completion" "$NPM_GLOBAL"
-export PATH="$HOME/.local/bin:$NPM_GLOBAL/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/go/bin:$HOME/.bun/bin:$HOME/.opencode/bin:$HOME/.turso:$PATH"
+export PATH="$HOME/.local/bin:$NPM_GLOBAL/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/go/bin:$HOME/.opencode/bin:$PATH"
 
 case "$(uname -m)" in
   x86_64)  GOARCH=amd64 ;;
@@ -117,14 +142,16 @@ case "$(uname -m)" in
   *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
-log "Profile: $CLAUDE_PROFILE, tools: ${TOOLS:-(none)}"
+log "Profile: $CLAUDE_PROFILE, tools: ${TOOLS:-(none)}$([ "$LINK_ONLY" -eq 1 ] && echo ' (link-only)' || true)"
+
+if [ "$LINK_ONLY" -eq 0 ]; then
 
 # --- System packages ---------------------------------------------------------
 log "System packages"
-APT_PKGS=(zsh git git-delta less curl ca-certificates unzip build-essential pkg-config libssl-dev jq ripgrep fd-find)
-want tmux && APT_PKGS+=(tmux)
+APT_PKGS=(zsh git git-delta neovim less curl ca-certificates unzip build-essential pkg-config libssl-dev jq ripgrep fd-find)
 want bat && APT_PKGS+=(bat)
 want lsd && APT_PKGS+=(lsd)
+want ssh && APT_PKGS+=(openssh-server)
 missing=()
 for p in "${APT_PKGS[@]}"; do
   [ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" = "install ok installed" ] || missing+=("$p")
@@ -140,6 +167,29 @@ fi
 if want bat && has batcat && ! has bat; then ln -sf "$(command -v batcat)" "$HOME/.local/bin/bat"; fi
 if has fdfind && ! has fd; then ln -sf "$(command -v fdfind)" "$HOME/.local/bin/fd"; fi
 
+if want ssh; then
+  if [ "$IS_WSL" -eq 1 ]; then
+    printf '    \033[2mWSL detected: openssh-server installed without enabling sshd\033[0m\n'
+  elif [ -d /run/systemd/system ]; then
+    sudo systemctl enable --now ssh >/dev/null 2>&1 || true
+  fi
+fi
+
+# --- GitHub CLI (gh) ---------------------------------------------------------
+log "GitHub CLI (gh)"
+install_gh() {
+  sudo mkdir -p -m 755 /etc/apt/keyrings &&
+  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg |
+    sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null &&
+  sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg &&
+  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
+    "$(dpkg --print-architecture)" |
+    sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null &&
+  sudo apt-get update -qq &&
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gh
+}
+if has gh; then skip "gh ($(gh --version | head -1 | awk '{print $3}'))"; else try install_gh; fi
+
 # --- zsh -----------------------------------------------------------------------
 log "zsh"
 ZSH_BIN="$(command -v zsh)"
@@ -152,14 +202,6 @@ if [ -d "$HOME/.zsh/zsh-autosuggestions/.git" ]; then
   git -C "$HOME/.zsh/zsh-autosuggestions" pull -q --ff-only || true
 else
   try git clone -q --depth 1 https://github.com/zsh-users/zsh-autosuggestions "$HOME/.zsh/zsh-autosuggestions"
-fi
-# Own copy of docker's completion: ~/.zsh/completion comes first in fpath, so compinit
-# never reads Docker Desktop's vendor-completions/_docker on WSL, a symlink into a mount
-# that only exists while Docker Desktop runs (compinit errors on it otherwise).
-if has docker && docker completion zsh > "$HOME/.zsh/completion/_docker.tmp" 2>/dev/null; then
-  mv "$HOME/.zsh/completion/_docker.tmp" "$HOME/.zsh/completion/_docker"
-else
-  rm -f "$HOME/.zsh/completion/_docker.tmp"
 fi
 
 # --- starship --------------------------------------------------------------------
@@ -209,14 +251,7 @@ if has fnm && try setup_node && has npm; then
   done < <(pkg_lines "$DOTFILES/packages/node-globals.txt")
 fi
 
-# --- bun ---------------------------------------------------------------------------
-if want bun; then
-  log "bun"
-  if has bun; then skip bun; else try installer https://bun.sh/install bash; fi
-fi
-
 # --- Go ----------------------------------------------------------------------------
-# The exe.dev base image already has Go; the go-tools.txt tools still need `go` in TOOLS.
 install_go() {
   local ver
   ver="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -1)" &&
@@ -271,6 +306,43 @@ if want rust; then
   if has rustup; then rustup component add rust-analyzer clippy rustfmt >/dev/null 2>&1 || true; fi
 fi
 
+# --- uv (Python) ---------------------------------------------------------------------
+install_uv() { curl -fsSL https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh; }
+if want uv; then
+  log "uv"
+  if has uv; then skip "uv ($(uv --version | awk '{print $2}'))"; else try install_uv; fi
+fi
+
+# --- Docker --------------------------------------------------------------------------
+# Installs native Docker Engine (works on Linux, WSL2 with systemd, and Incus containers
+# configured with `security.nesting=true`).
+install_docker() {
+  local codename
+  codename="$(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")" &&
+  sudo mkdir -p -m 755 /etc/apt/keyrings &&
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg |
+    sudo tee /etc/apt/keyrings/docker.asc >/dev/null &&
+  sudo chmod a+r /etc/apt/keyrings/docker.asc &&
+  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' \
+    "$(dpkg --print-architecture)" "$codename" |
+    sudo tee /etc/apt/sources.list.d/docker.list >/dev/null &&
+  sudo apt-get update -qq &&
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+    docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin &&
+  sudo usermod -aG docker "$(id -un)" &&
+  { [ ! -d /run/systemd/system ] || sudo systemctl enable --now docker; }
+}
+if want docker; then
+  log "Docker"
+  if has docker; then skip "docker ($(docker --version | awk '{print $3}' | tr -d ','))"; else try install_docker; fi
+fi
+# Generate docker zsh completion into ~/.zsh/completion when docker is installed.
+if has docker && docker completion zsh > "$HOME/.zsh/completion/_docker.tmp" 2>/dev/null; then
+  mv "$HOME/.zsh/completion/_docker.tmp" "$HOME/.zsh/completion/_docker"
+else
+  rm -f "$HOME/.zsh/completion/_docker.tmp"
+fi
+
 # --- AI coding tools -------------------------------------------------------------------
 log "Claude Code"
 if has claude; then skip claude; else try installer https://claude.ai/install.sh bash; fi
@@ -316,8 +388,8 @@ fi
 
 # --- Extras ------------------------------------------------------------------------------
 if want herdr; then
-  # Agent-aware multiplexer (tmux, when in TOOLS, is the fallback). The installer
-  # verifies the binary's SHA-256 and drops it in ~/.local/bin; `herdr update` updates it.
+  # Agent-aware multiplexer. The installer verifies the binary's SHA-256 and drops it in
+  # ~/.local/bin; `herdr update` updates it.
   log "herdr"
   if has herdr; then skip herdr; else try installer https://herdr.dev/install.sh sh; fi
 fi
@@ -330,20 +402,15 @@ if want hc; then
   log "herdr-core (hc)"
   if has herdr-core; then skip herdr-core; else try installer https://releases.herdr.dev/core/install.sh sh; fi
 fi
-if want turso; then
-  log "turso"
-  if has turso; then skip turso; else try installer https://get.tur.so/install.sh bash; fi
-fi
 
-# T3 Code runs as a systemd user service on 0.0.0.0:3773: reachable in a browser through
-# exe.dev's proxy (behind exe.dev login) and from the tailnet. The desktop and phone apps
-# can't log in to exe.dev, so they pair over Tailscale: `t3 pair --tailscale` per device.
+# T3 Code runs as a systemd user service on 0.0.0.0:3773, reachable locally or over
+# Tailscale (`t3 pair --tailscale` pairs devices and maps HTTPS via Tailscale Serve).
 setup_t3_service() {
-  # bootstrap.sh runs this under `sudo -u` from bash, with no login session: without
-  # these, systemctl --user can't reach the user manager (same fix as in .zshenv).
+  # bootstrap.sh may run under `sudo -u` with no login session: without these,
+  # systemctl --user can't reach the user manager (same fix as in .zshenv).
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
-  # Lingering keeps the service running with nobody logged in (already on for exe.dev VMs).
+  # Lingering keeps the service running with nobody logged in.
   if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
     sudo loginctl enable-linger "$(id -un)" || return 1
     for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
@@ -367,59 +434,58 @@ if want t3; then
   if has t3; then try setup_t3_service; fi
 fi
 if want executor; then
-  # Unified MCP gateway / agent apps CLI; personal VMs only (the TOOLS check at the top
+  # Unified MCP gateway / agent apps CLI; personal profile only (the TOOLS check at the top
   # rejects it on work). Drops a symlink in ~/.local/bin.
   log "executor"
   if has executor; then skip executor; else try installer https://executor.sh/docs/install.sh sh; fi
 fi
 
 # --- Tailscale ---------------------------------------------------------------------------
-# Joins through exe.dev's tailscale-wif integration (workload identity federation): the VM
-# gets a 5-minute token from exe.dev instead of holding a Tailscale auth key. The client
-# ID and tags come from the integration, so nothing tailnet-specific lives in this repo.
-TS_WIF_URL="https://tailscale-wif.int.exe.xyz"
-ts_joined() { has tailscale && tailscale status --json 2>/dev/null | jq -e '.BackendState == "Running"' >/dev/null; }
+# Per-machine / per-container tailnet join with Tailscale SSH (used by `herdr`/`hc` and
+# `t3 pair --tailscale`). Skipped on WSL by default, where Tailscale runs on Windows.
+# Pass TAILSCALE_AUTHKEY (and optional TAILSCALE_TAGS, e.g. tag:dev) for unattended join;
+# otherwise Tailscale is installed and you run `sudo tailscale up --ssh --operator=$USER`.
 ts_join() {
-  local meta client_id tags token
-  meta="$(curl -fsS --max-time 10 "$TS_WIF_URL/metadata")" || return 1
-  client_id="$(jq -er .client_id <<<"$meta")" || return 1
-  tags="$(jq -r '.tags // "tag:exe"' <<<"$meta")"
-  has tailscale || installer https://tailscale.com/install.sh sh || return 1
-  sudo systemctl enable --now tailscaled || return 1
-  token="$(curl -fsS --max-time 10 "$TS_WIF_URL/token" | jq -er .token)" || return 1
-  # ephemeral=false keeps the VM's tailnet name (and so its T3 pairing route) if it's
-  # offline for a while; remove deleted VMs in the Tailscale console. --operator lets
-  # `t3 pair --tailscale` manage Tailscale Serve without sudo.
-  sudo tailscale up \
-    --client-id="${client_id}?ephemeral=false&preauthorized=true" \
-    --id-token="$token" \
-    --advertise-tags="$tags" \
-    --hostname="$(hostname)" \
+  local args=(
+    --auth-key="$TAILSCALE_AUTHKEY"
+    --ssh
     --operator="$(id -un)"
+    --hostname="${TAILSCALE_HOSTNAME:-$(hostname)}"
+  )
+  [ -z "${TAILSCALE_TAGS:-}" ] || args+=(--advertise-tags="$TAILSCALE_TAGS")
+  sudo tailscale up "${args[@]}"
 }
-if [ "$TAILSCALE" != 0 ]; then
+if want tailscale; then
   log "Tailscale"
-  if ts_joined; then
-    printf '    \033[2malready on the tailnet, skipping\033[0m\n'
-  elif curl -fsS -o /dev/null --max-time 10 "$TS_WIF_URL/metadata" 2>/dev/null; then
-    try ts_join
-  elif [ "$TAILSCALE" = 1 ]; then
-    FAILED+=("tailscale: attach the integration, then re-run: ssh exe.dev integrations attach tailscale-wif vm:$(hostname)")
-    printf '    \033[1;33m! failed:\033[0m tailscale-wif integration not attached to this VM\n'
+  if [ "$IS_WSL" -eq 1 ] && [ "${FORCE_TAILSCALE:-0}" != 1 ]; then
+    printf '    \033[2mWSL detected, skipping (run Tailscale on Windows, or set FORCE_TAILSCALE=1)\033[0m\n'
   else
-    printf '    \033[2mtailscale-wif integration not attached, skipping (TAILSCALE=1 to require it)\033[0m\n'
-  fi
-  # Tailscale SSH, so the herdr phone app (and any tailnet device) can SSH in: exe.dev
-  # VMs run no sshd. Access is decided by the tailnet policy's SSH rules, not keys.
-  # Done with `set` after joining so VMs that skipped the join get it too.
-  if ts_joined; then
-    if tailscale debug prefs 2>/dev/null | jq -e '.RunSSH' >/dev/null; then
-      printf '    \033[2mTailscale SSH already on, skipping\033[0m\n'
-    else
-      try sudo tailscale set --ssh
+    if has tailscale; then skip tailscale; else try installer https://tailscale.com/install.sh sh; fi
+    if has tailscale; then
+      if [ ! -c /dev/net/tun ]; then
+        FAILED+=("tailscale: /dev/net/tun not available (in Incus, expose /dev/net/tun as a unix-char device)")
+        printf '    \033[1;33m! failed:\033[0m /dev/net/tun missing; cannot start tailscaled\n'
+      else
+        if [ -d /run/systemd/system ]; then
+          try sudo systemctl enable --now tailscaled
+        fi
+        if ts_joined; then
+          if tailscale debug prefs 2>/dev/null | jq -e --arg u "$(id -un)" '.RunSSH == true and .OperatorUser == $u' >/dev/null; then
+            printf '    \033[2malready on the tailnet with SSH + operator enabled, skipping\033[0m\n'
+          else
+            try sudo tailscale set --ssh --operator="$(id -un)"
+          fi
+        elif [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
+          try ts_join
+        else
+          printf '    \033[2minstalled; run `sudo tailscale up --ssh --operator=%s` to join your tailnet\033[0m\n' "$(id -un)"
+        fi
+      fi
     fi
   fi
 fi
+
+fi # end LINK_ONLY == 0
 
 # --- Dotfiles ------------------------------------------------------------------------------
 # Symlink every file under home/ into $HOME and every file under claude/ into ~/.claude.
@@ -460,17 +526,9 @@ log "Linking dotfiles (Claude profile: $CLAUDE_PROFILE)"
 mkdir -p "$(dirname "$PROFILE_FILE")" && echo "$CLAUDE_PROFILE" > "$PROFILE_FILE" && echo "$TOOLS" > "$TOOLS_FILE"
 # ~/.claude must be a real directory (Claude Code keeps state there), not a symlink.
 if [ -L "$HOME/.claude" ]; then mkdir -p "$BACKUP_DIR"; mv "$HOME/.claude" "$BACKUP_DIR/.claude-link"; fi
-mkdir -p "$HOME/.claude"
-# exe.dev's image ships a ~/.claude/CLAUDE.md telling agents about the VM (HTTPS proxy,
-# documented features only). Keep it as a user rule instead of losing it to the link.
-if [ -f "$HOME/.claude/CLAUDE.md" ] && [ ! -L "$HOME/.claude/CLAUDE.md" ] &&
-   grep -q 'exe\.dev VM' "$HOME/.claude/CLAUDE.md"; then
-  mkdir -p "$HOME/.claude/rules"
-  mv "$HOME/.claude/CLAUDE.md" "$HOME/.claude/rules/exe-dev.md"
-  echo "    moved exe.dev's ~/.claude/CLAUDE.md to ~/.claude/rules/exe-dev.md"
-fi
+mkdir -p "$HOME/.claude" "$HOME/.gemini/config/skills"
 if ! want executor; then
-  # No Executor (always the case on work VMs): skip its opencode and Antigravity MCP configs.
+  # No Executor (always the case on work): skip its opencode and Antigravity MCP configs.
   link_tree "$DOTFILES/home" "$HOME" .config/opencode/opencode.jsonc .gemini/config/mcp_config.json
 else
   link_tree "$DOTFILES/home" "$HOME"
@@ -482,7 +540,7 @@ AGENT_INSTRUCTION_TARGETS=(
   "$HOME/.gemini/config/AGENTS.md"
 )
 if [ "$CLAUDE_PROFILE" = work ]; then
-  # Work settings are edited on the VM and never tracked: auto mode and other tools write
+  # Work settings are edited locally and never tracked: auto mode and other tools write
   # org details (internal hosts, secret names) into them, and this repo is public. They're
   # seeded once from claude-work/settings.json. Work agent instructions are per repo.
   link_tree "$DOTFILES/claude" "$HOME/.claude" settings.json
@@ -509,6 +567,32 @@ if [ -d "$DOTFILES/agents/skills" ]; then
   link_tree "$DOTFILES/agents/skills" "$HOME/.claude/skills"
   link_tree "$DOTFILES/agents/skills" "$HOME/.gemini/config/skills"
 fi
+
+# Seed ~/.gitconfig.local with gh's git-credential helper (and SSH->HTTPS rewrite) so
+# `gh auth login` with a fine-grained PAT is all each environment needs for GitHub.
+# Kept in ~/.gitconfig.local because ~/.gitconfig is symlinked to this repo.
+setup_git_local() {
+  local cfg="$HOME/.gitconfig.local" gh_bin
+  if [ -f "$cfg" ] && grep -q 'github\.com' "$cfg"; then
+    skip "~/.gitconfig.local (GitHub credential config)"
+    return 0
+  fi
+  gh_bin="$(command -v gh)"
+  {
+    [ -s "$cfg" ] && echo ""
+    cat <<EOF
+# GitHub HTTPS auth via \`gh auth login\` (fine-grained PAT per environment).
+[credential "https://github.com"]
+	helper =
+	helper = !$gh_bin auth git-credential
+[url "https://github.com/"]
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
+EOF
+  } >> "$cfg"
+  echo "    seeded GitHub credential helper in ~/.gitconfig.local"
+}
+if has gh; then setup_git_local; fi
 
 # Pre-commit guard against committing work config to this public repo.
 git -C "$DOTFILES" config core.hooksPath githooks
@@ -549,6 +633,20 @@ link_t3_antigravity_config() {
 }
 if [ "$CLAUDE_PROFILE" != work ] && [ -e "$HOME/.gemini/config/AGENTS.md" ]; then
   try link_t3_antigravity_config AGENTS.md "Antigravity instructions"
+fi
+try link_t3_antigravity_config skills "Antigravity skills"
+if want executor && [ -e "$HOME/.gemini/config/mcp_config.json" ]; then
+  try link_t3_antigravity_config mcp_config.json "executor MCP"
+fi
+
+if [ "$LINK_ONLY" -eq 1 ]; then
+  if [ ${#FAILED[@]} -gt 0 ]; then
+    log "Finished with ${#FAILED[@]} failure(s):"
+    printf '    - %s\n' "${FAILED[@]}"
+    exit 1
+  fi
+  log "Done (dotfiles linked)"
+  exit 0
 fi
 
 # Third-party global skills from packages/skills.txt:
@@ -608,7 +706,6 @@ install_skills() {
 }
 if has node || has skills; then
   log "Agent skills"
-  mkdir -p "$HOME/.gemini/config/skills"
   if has node; then
     try env CLAUDE_PROFILE="$CLAUDE_PROFILE" TOOLS="$TOOLS" DOTFILES="$DOTFILES" \
       "$DOTFILES/home/.local/bin/sync-skill-packs" --ensure
@@ -616,7 +713,6 @@ if has node || has skills; then
   if has skills; then
     install_skills
   fi
-  try link_t3_antigravity_config skills "Antigravity skills"
 fi
 
 # herdr agent-state integrations. Their config entries are tracked in this repo
@@ -639,9 +735,9 @@ if has herdr; then
   herdr integration status 2>/dev/null | grep -E '^(claude|codex|opencode):' | sed 's/^/    /' || true
 fi
 
-# Executor MCP wiring (personal VMs only). OpenCode (~/.config/opencode/opencode.jsonc) and
-# standalone Antigravity (~/.gemini/config/mcp_config.json) come from home/; Claude Code and
-# Codex keep state in untracked files so they're registered via CLI. T3 Code's isolated
+# Executor MCP wiring (personal profile only). OpenCode (~/.config/opencode/opencode.jsonc)
+# and standalone Antigravity (~/.gemini/config/mcp_config.json) come from home/; Claude Code
+# and Codex keep state in untracked files so they're registered via CLI. T3 Code's isolated
 # Antigravity gets mcp_config.json via link_t3_antigravity_config above.
 if want executor && has executor; then
   log "Executor MCP"
@@ -660,9 +756,6 @@ if want executor && has executor; then
       try codex mcp add executor -- executor mcp
     fi
   fi
-  if [ -e "$HOME/.gemini/config/mcp_config.json" ]; then
-    try link_t3_antigravity_config mcp_config.json "executor MCP"
-  fi
 fi
 
 if [ ${#FAILED[@]} -gt 0 ]; then
@@ -674,11 +767,14 @@ fi
 log "Done"
 cat <<EOF
     Open a new shell (or run: exec zsh) to pick everything up.
-    First-run logins still needed on each VM: claude, $(has opencode && echo 'opencode, ')agy (gh is handled by the exe.dev GitHub integration).
+    First-run logins: gh auth login (fine-grained PAT), claude, $(has opencode && echo 'opencode, ')agy.
 EOF
+if want tailscale && { [ "$IS_WSL" -eq 0 ] || [ "${FORCE_TAILSCALE:-0}" = 1 ]; } && ! ts_joined; then
+  echo "    Tailscale: join with \`sudo tailscale up --ssh --operator=$(id -un)\` (add --advertise-tags=tag:dev if using ACL tags)."
+fi
 if want t3; then
   echo "    T3 Code: pair each device with \`t3 pair --tailscale\` (one-time link, expires in 5 minutes)."
 fi
 if want executor; then
-  echo "    Executor: run \`executor login\` once to connect Claude, Codex, opencode and Antigravity."
+  echo "    Executor: run \`executor login\` (or set a per-machine PAT in ~/.zshenv.local and ~/.t3/service.env)."
 fi

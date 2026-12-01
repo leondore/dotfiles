@@ -14,5 +14,5 @@ wrangler                   wrangler                     only:personal
 @openai/codex              codex                        only:personal
 yarn                       yarn                         only:work
 
-# Uncomment on VMs that need it:
+# Uncomment where needed:
 # @fission-ai/openspec     openspec

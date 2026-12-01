@@ -53,9 +53,6 @@ bindkey '^[[B' down-line-or-beginning-search '^[OB' down-line-or-beginning-searc
 # Node: fnm, switching automatically on cd when a project has .nvmrc / .node-version
 (( $+commands[fnm] )) && eval "$(fnm env --use-on-cd --version-file-strategy=recursive --shell zsh)"
 
-# bun completions
-[[ -s "$BUN_INSTALL/_bun" ]] && source "$BUN_INSTALL/_bun"
-
 # lsd in place of ls (plain ls stays available as `command ls`)
 (( $+commands[lsd] )) && alias ls=lsd
 

@@ -1,20 +1,16 @@
-#!/bin/bash
-# exe.dev setup script: runs once on the first boot of a new VM.
-# Make it the default for every new VM:
-#   ssh exe.dev defaults write dev.exe new.setup-script < bootstrap.sh
-# Progress/output ends up in ~/dotfiles-bootstrap.log on the VM.
+#!/usr/bin/env bash
+# Generic first-boot bootstrap script for Ubuntu (cloud-init, Incus containers, VMs, WSL).
+# Clones this repo into ~/.dotfiles and runs install.sh. Output is logged to
+# ~/dotfiles-bootstrap.log.
+#
+# Examples:
+#   curl -fsSL https://raw.githubusercontent.com/leondore/dotfiles/main/bootstrap.sh | bash
+#   CLAUDE_PROFILE=work bash bootstrap.sh
+#   DOTFILES_USER=ldore TOOLS="go php docker tailscale" bash bootstrap.sh
 set -euo pipefail
 
 REPO="${DOTFILES_REPO:-https://github.com/leondore/dotfiles.git}"
-VM_USER="${DOTFILES_USER:-exedev}"
-# "work" for work VMs, see README; install.sh remembers it for later re-runs.
-CLAUDE_PROFILE="${CLAUDE_PROFILE:-personal}"
-# "auto" joins the tailnet when the tailscale-wif integration is attached; "1"/"0" force it.
-TAILSCALE="${TAILSCALE:-auto}"
-# Optional tools (TOOLS in install.sh) are passed on only when set here, e.g.
-# TOOLS="go php bat"; left unset, install.sh uses the profile's default.
-ARGS=("$REPO" "$CLAUDE_PROFILE" "$TAILSCALE")
-[ -z "${TOOLS+x}" ] || ARGS+=("$TOOLS")
+export CLAUDE_PROFILE="${CLAUDE_PROFILE:-personal}"
 
 run() {
   set -euo pipefail
@@ -27,24 +23,42 @@ run() {
     else
       git clone -q --depth 1 "$1" "$HOME/.dotfiles"
     fi
-    # exe.dev's GitHub integration proxies git and gh, so no token or SSH key lives on the
-    # VM. Move the dotfiles remote to the proxy once it can reach the repo (needs the
-    # dotfiles integration attached), and point gh at it for every shell via .zshenv.local.
-    local proxied="https://github.int.exe.xyz/${1#https://github.com/}"
-    if git ls-remote -q "$proxied" HEAD >/dev/null 2>&1; then
-      git -C "$HOME/.dotfiles" remote set-url origin "$proxied"
-      git -C "$HOME/.dotfiles" config --unset remote.origin.pushurl || true
-    fi
-    grep -qs '^export GH_HOST=' "$HOME/.zshenv.local" ||
-      echo 'export GH_HOST=github.int.exe.xyz  # exe.dev GitHub integration (bootstrap.sh)' >> "$HOME/.zshenv.local"
-    if [ $# -ge 4 ]; then export TOOLS="$4"; fi
-    CLAUDE_PROFILE="$2" TAILSCALE="$3" bash "$HOME/.dotfiles/install.sh"
+    bash "$HOME/.dotfiles/install.sh"
     echo "[$(date -Is)] dotfiles bootstrap finished"
   } 2>&1 | tee -a "$HOME/dotfiles-bootstrap.log"
 }
 
 if [ "$(id -u)" -eq 0 ]; then
-  sudo -u "$VM_USER" -H bash -c "$(declare -f run); run $(printf '%q ' "${ARGS[@]}")"
+  if ! command -v git >/dev/null 2>&1 || ! command -v sudo >/dev/null 2>&1; then
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git sudo ca-certificates
+  fi
+
+  TARGET_USER="${DOTFILES_USER:-}"
+  if [ -z "$TARGET_USER" ]; then
+    if id ubuntu >/dev/null 2>&1; then
+      TARGET_USER=ubuntu
+    else
+      TARGET_USER="$(awk -F: '$3 >= 1000 && $3 < 65534 && $7 !~ /(nologin|false)$/ { print $1; exit }' /etc/passwd)"
+    fi
+  fi
+  if [ -z "$TARGET_USER" ] || ! id "$TARGET_USER" >/dev/null 2>&1; then
+    echo "bootstrap.sh: could not determine target non-root user; set DOTFILES_USER=<user>" >&2
+    exit 1
+  fi
+
+  # Forward configuration via environment (keeps secrets like TAILSCALE_AUTHKEY out of argv).
+  preserve=(CLAUDE_PROFILE)
+  for var in TOOLS NODE_VERSION PHP_VERSION TAILSCALE_AUTHKEY TAILSCALE_TAGS TAILSCALE_HOSTNAME FORCE_TAILSCALE; do
+    if [ -n "${!var+x}" ]; then
+      export "$var"
+      preserve+=("$var")
+    fi
+  done
+  preserve_csv="$(IFS=,; echo "${preserve[*]}")"
+
+  sudo --preserve-env="$preserve_csv" -u "$TARGET_USER" -H \
+    bash -c "$(declare -f run); run $(printf '%q' "$REPO")"
 else
-  run "${ARGS[@]}"
+  run "$REPO"
 fi

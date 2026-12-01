@@ -16,7 +16,7 @@
 # Any line can end in only:<profile> or only:<tool> to install it only on that profile
 # (personal, work) or when that tool is in TOOLS (see install.sh).
 #
-# Optional per-project / per-VM skills live in packages/optional-skills.txt (run `pick-skills`).
+# Optional per-project / per-machine skills live in packages/optional-skills.txt (run `pick-skills`).
 
 # Prefixed packs
 mattpocock/skills     prefix:mp-    plugin
