@@ -4,6 +4,7 @@
 #   <source> *         # description   (hands off to `skills add` to pick individual skills, or all with --all)
 #   <source> <skill>   # description   (installs that single skill directly)
 
-cloudflare/skills            *              # Cloudflare Workers, Wrangler, Durable Objects, Agents SDK
-vercel-labs/agent-skills     *              # React/Next.js best practices, composition, web perf, deploy
-vercel-labs/agent-browser    agent-browser  # Headless browser automation with agent-browser
+cloudflare/skills                *                    # Cloudflare Workers, Wrangler, Durable Objects, Agents SDK
+vercel-labs/agent-skills         *                    # React/Next.js best practices, composition, web perf, deploy
+vercel-labs/agent-browser        agent-browser        # Headless browser automation with agent-browser
+googlechrome/modern-web-guidance modern-web-guidance  # Current HTML/CSS/client-side JS best practices from the Chrome team
