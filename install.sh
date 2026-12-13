@@ -526,7 +526,7 @@ log "Linking dotfiles (Claude profile: $CLAUDE_PROFILE)"
 mkdir -p "$(dirname "$PROFILE_FILE")" && echo "$CLAUDE_PROFILE" > "$PROFILE_FILE" && echo "$TOOLS" > "$TOOLS_FILE"
 # ~/.claude must be a real directory (Claude Code keeps state there), not a symlink.
 if [ -L "$HOME/.claude" ]; then mkdir -p "$BACKUP_DIR"; mv "$HOME/.claude" "$BACKUP_DIR/.claude-link"; fi
-mkdir -p "$HOME/.claude" "$HOME/.gemini/config/skills"
+mkdir -p "$HOME/.claude" "$HOME/.gemini/config/skills" "$HOME/.gemini/config/plugins"
 if ! want executor; then
   # No Executor (always the case on work): skip its opencode and Antigravity MCP configs.
   link_tree "$DOTFILES/home" "$HOME" .config/opencode/opencode.jsonc .gemini/config/mcp_config.json
@@ -599,7 +599,7 @@ git -C "$DOTFILES" config core.hooksPath githooks
 
 # T3 Code runs Antigravity ACP with an isolated GEMINI_HOME
 # (~/.t3/userdata/providers/antigravity/<sha256(instanceId)>) and does not symlink
-# config/skills, config/AGENTS.md or config/mcp_config.json, so mirror them from ~/.gemini/config/.
+# config/skills, config/plugins, config/AGENTS.md or config/mcp_config.json, so mirror them from ~/.gemini/config/.
 link_t3_antigravity_config() {
   local name="$1" label="${2:-$1}"
   local src="$HOME/.gemini/config/$name"
@@ -635,6 +635,7 @@ if [ "$CLAUDE_PROFILE" != work ] && [ -e "$HOME/.gemini/config/AGENTS.md" ]; the
   try link_t3_antigravity_config AGENTS.md "Antigravity instructions"
 fi
 try link_t3_antigravity_config skills "Antigravity skills"
+try link_t3_antigravity_config plugins "Antigravity plugins"
 if want executor && [ -e "$HOME/.gemini/config/mcp_config.json" ]; then
   try link_t3_antigravity_config mcp_config.json "executor MCP"
 fi
@@ -758,6 +759,41 @@ if want executor && has executor; then
   fi
 fi
 
+# Figma (personal profile only). Its MCP server only accepts clients from Figma's catalog, so
+# it can't go through Executor: each agent connects, and signs in, on its own. Claude Code's
+# plugin is also enabled in claude/settings.json.
+setup_figma_codex() {
+  # Not `codex mcp add --url`: that starts an OAuth login, which would stall unattended runs.
+  local dir="${CODEX_HOME:-$HOME/.codex}"
+  mkdir -p "$dir" &&
+  printf '\n[mcp_servers.figma]\nurl = "https://mcp.figma.com/mcp"\n' >> "$dir/config.toml"
+}
+if [ "$CLAUDE_PROFILE" = personal ]; then
+  log "Figma"
+  if has claude; then
+    if jq -e '.plugins["figma@claude-plugins-official"]' "$HOME/.claude/plugins/installed_plugins.json" >/dev/null 2>&1; then
+      skip "figma plugin (claude)"
+    else
+      try claude plugin install figma@claude-plugins-official
+    fi
+  fi
+  if has agy; then
+    # From GitHub: agy's own plugin marketplaces are unknown to it until you've signed in.
+    if [ -d "$HOME/.gemini/config/plugins/figma" ]; then
+      skip "figma plugin (agy)"
+    else
+      try agy plugin install https://github.com/figma/mcp-server-guide
+    fi
+  fi
+  if has codex; then
+    if codex mcp get figma >/dev/null 2>&1; then
+      skip "figma MCP (codex)"
+    else
+      try setup_figma_codex
+    fi
+  fi
+fi
+
 if [ ${#FAILED[@]} -gt 0 ]; then
   log "Finished with ${#FAILED[@]} failure(s); re-run install.sh to retry:"
   printf '    - %s\n' "${FAILED[@]}"
@@ -777,4 +813,7 @@ if want t3; then
 fi
 if want executor; then
   echo "    Executor: run \`executor login\` (or set a per-machine PAT in ~/.zshenv.local and ~/.t3/service.env)."
+fi
+if [ "$CLAUDE_PROFILE" = personal ]; then
+  echo "    Figma: sign in once per agent: /mcp in claude, /plugin in agy$(has codex && echo ', codex mcp login figma' || true)."
 fi

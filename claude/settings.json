@@ -39,7 +39,8 @@
     "typescript-lsp@claude-plugins-official": true,
     "gopls-lsp@claude-plugins-official": true,
     "rust-analyzer-lsp@claude-plugins-official": true,
-    "php-lsp@claude-plugins-official": true
+    "php-lsp@claude-plugins-official": true,
+    "figma@claude-plugins-official": true
   },
   "modelSettings": {
     "claude-opus-5-5": {

@@ -12,7 +12,7 @@ containers (e.g. Incus with cloud-init).
 | Git & GitHub | `gh` (GitHub CLI) + auto-seeded `~/.gitconfig.local` credential helper; delta as the diff pager (Dracula theme, line numbers, `n` / `N` navigation, `git add -p`); `zdiff3` merge conflict style |
 | Node | fnm, latest LTS as default, auto-switch on `.nvmrc`/`.node-version`; pnpm, TypeScript, TS/Vue language servers; vercel, wrangler (Cloudflare) and codex on `personal`, yarn on `work` |
 | Other runtimes | Go (+ gopls, staticcheck, goose), Rust via rustup (+ rust-analyzer, clippy, rustfmt), PHP + Composer + Laravel installer via [php.new](https://php.new) (+ intelephense), optional `uv` (Python) |
-| AI tools | Agent skills for Claude Code, Codex, opencode and Antigravity (`sync-skill-packs`, [skills CLI](https://github.com/vercel-labs/skills), `pick-skills`; see below); shared global agent instructions (`agents/AGENTS.md` linked into Claude Code, opencode, Grok Build and Antigravity); Claude Code (with my settings; plugins: typescript/gopls/rust-analyzer/php LSPs; ccstatusline with my config), opencode, Antigravity CLI (`agy`) |
+| AI tools | Agent skills for Claude Code, Codex, opencode and Antigravity (`sync-skill-packs`, [skills CLI](https://github.com/vercel-labs/skills), `pick-skills`; see below); shared global agent instructions (`agents/AGENTS.md` linked into Claude Code, opencode, Grok Build and Antigravity); Claude Code (with my settings; plugins: typescript/gopls/rust-analyzer/php LSPs, and Figma on `personal`; ccstatusline with my config), opencode, Antigravity CLI (`agy`) |
 | Browsers | agent-browser (+ Chrome for Testing; install its skill per project with `pick-skills`), chrome-devtools MCP for Claude Code (its own Chrome: headed through WSLg on WSL, headless elsewhere), Playwright system deps (browsers stay per-project) |
 | Extras | bat, lsd, [herdr](https://herdr.dev) (agent-aware multiplexer), herdr-core (`hc`, for the herdr phone app), [T3 Code](https://t3.codes) (systemd user service), [Executor](https://executor.sh) (unified MCP gateway on `personal`), optional `docker` |
 | Network | Tailscale + Tailscale SSH (per-container/host remote access for `herdr` and `t3 pair --tailscale`; skipped on WSL), optional `ssh` (`openssh-server`) |
@@ -182,6 +182,20 @@ EXECUTOR_ACCESS_TOKEN=<pat>
 EOF
 systemctl --user restart t3code.service
 ```
+
+### Figma
+
+Figma's MCP server only accepts clients from its [catalog](https://www.figma.com/mcp-catalog),
+so it can't go through Executor. On `personal`, `install.sh` sets it up in each agent:
+
+| Agent | Set up as | Sign in |
+| --- | --- | --- |
+| Claude Code | `figma@claude-plugins-official` plugin (enabled in `claude/settings.json`) | `/mcp` |
+| Antigravity | plugin from [figma/mcp-server-guide](https://github.com/figma/mcp-server-guide) | `/plugin` |
+| Codex | MCP server in `~/.codex/config.toml`, without Figma's skills | `codex mcp login figma` |
+
+Sign in once per agent on each machine. T3 Code's isolated Antigravity gets the plugin
+through a `config/plugins` symlink to `~/.gemini/config/plugins`, and may need its own sign-in.
 
 ### WSL
 
