@@ -13,7 +13,7 @@ containers (e.g. Incus with cloud-init).
 | Node | fnm, latest LTS as default, auto-switch on `.nvmrc`/`.node-version`; pnpm, TypeScript, TS/Vue language servers; vercel, wrangler (Cloudflare) and codex on `personal`, yarn on `work` |
 | Other runtimes | Go (+ gopls, staticcheck, goose), Rust via rustup (+ rust-analyzer, clippy, rustfmt), PHP + Composer + Laravel installer via [php.new](https://php.new) (+ intelephense), optional `uv` (Python) |
 | AI tools | Agent skills for Claude Code, Codex, opencode and Antigravity (`sync-skill-packs`, [skills CLI](https://github.com/vercel-labs/skills), `pick-skills`; see below); shared global agent instructions (`agents/AGENTS.md` linked into Claude Code, opencode, Grok Build and Antigravity); Claude Code (with my settings; plugins: typescript/gopls/rust-analyzer/php LSPs, and Figma on `personal`; ccstatusline with my config), opencode, Antigravity CLI (`agy`) |
-| Browsers | agent-browser (+ Chrome for Testing; install its skill per project with `pick-skills`), chrome-devtools MCP for Claude Code (its own Chrome: headed through WSLg on WSL, headless elsewhere), Playwright system deps (browsers stay per-project) |
+| Browsers | agent-browser (+ Chrome for Testing; install its skill per project with `pick-skills`), Playwright system deps (browsers stay per-project) |
 | Extras | bat, lsd, [herdr](https://herdr.dev) (agent-aware multiplexer), herdr-core (`hc`, for the herdr phone app), [T3 Code](https://t3.codes) (systemd user service), [Executor](https://executor.sh) (unified MCP gateway on `personal`), optional `docker` |
 | Network | Tailscale + Tailscale SSH (per-container/host remote access for `herdr` and `t3 pair --tailscale`; skipped on WSL), optional `ssh` (`openssh-server`) |
 
@@ -203,7 +203,7 @@ through a `config/plugins` symlink to `~/.gemini/config/plugins`, and may need i
 - **Local repo workflow:** keep the repo wherever you work on it (e.g. `~/projects/dotfiles`), symlink `~/.dotfiles` to it, and use `bash ~/.dotfiles/install.sh --link-only` to refresh symlinks.
 - **Tailscale & Docker:** `tailscale` skips automatically on WSL (use Tailscale on Windows); adding `docker` to `TOOLS` installs native Docker Engine inside the distro.
 - **No Windows interop needed:** nothing in this repo invokes Windows `.exe` binaries, so it works with WSL interop disabled.
-- **Headed browsers:** WSLg shows Linux windows on the Windows desktop. `.zshenv` sets `DISPLAY` for SSH and T3 sessions, and the chrome-devtools MCP opens its own Chrome there (`~/.local/bin/agent-chrome`). Don't point it at a Windows browser's debugging port: anything in WSL can reach Windows `localhost`, so that would hand your logged-in browser to every process in the distro.
+- **Headed browsers:** WSLg shows Linux windows on the Windows desktop. `.zshenv` sets `DISPLAY` for SSH and T3 sessions, so `agent-browser --headed` opens there. Don't point agents at a Windows browser's debugging port: anything in WSL can reach Windows `localhost`, so that would hand your logged-in browser to every process in the distro.
 
 ## Layout
 

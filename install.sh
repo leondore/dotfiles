@@ -368,23 +368,6 @@ if has pnpm && [ ! -f "$HOME/.cache/.playwright-deps-done" ]; then
   log "Playwright system deps"
   try bash -c 'pnpm dlx playwright install-deps chromium && mkdir -p ~/.cache && touch ~/.cache/.playwright-deps-done'
 fi
-# chrome-devtools MCP for Claude Code. It starts its own Chrome (agent-browser's Chrome for
-# Testing, through ~/.local/bin/agent-chrome) with a profile of its own, never a desktop
-# browser through a debugging port: headed where there's a display (WSLg), headless elsewhere.
-setup_chrome_devtools_mcp() {
-  local mode=()
-  [ -S /tmp/.X11-unix/X0 ] || mode=(--headless)
-  claude mcp add --scope user chrome-devtools -- npx -y chrome-devtools-mcp@latest \
-    --executablePath "$HOME/.local/bin/agent-chrome" "${mode[@]}"
-}
-if has claude && has npx; then
-  log "chrome-devtools MCP"
-  if jq -e '.mcpServers["chrome-devtools"]' "$HOME/.claude.json" >/dev/null 2>&1; then
-    skip "chrome-devtools MCP"
-  else
-    try setup_chrome_devtools_mcp
-  fi
-fi
 
 # --- Extras ------------------------------------------------------------------------------
 if want herdr; then
